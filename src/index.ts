@@ -697,6 +697,34 @@ const SEARCH_DESCRIPTION = 'Search saved memories by keyword (case-insensitive s
  * Method policing also lives here (N3): each route declares its expected
  * method; an absent method (bare local client) passes like absent headers.
  */
+/** Collect hostnames explicitly trusted by the DSH host via `--trusted-host <host>` / `--trusted-host=<host>`. */
+function configuredTrustedHosts(argv: readonly string[] = process.argv): Set<string> {
+  const trusted = new Set<string>()
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    let value: string | undefined
+    if (arg === '--trusted-host' && i + 1 < argv.length) {
+      value = argv[++i]
+    } else if (arg.startsWith('--trusted-host=')) {
+      value = arg.slice('--trusted-host='.length)
+    }
+    if (value !== undefined) {
+      const normalized = value.trim().toLowerCase()
+      if (normalized.length > 0) trusted.add(normalized)
+    }
+  }
+  return trusted
+}
+
+function isTrustedHostHeader(host: string, trustedHosts: ReadonlySet<string>): boolean {
+  const normalized = host.trim().toLowerCase()
+  if (trustedHosts.has(normalized)) return true
+  const bare = normalized.startsWith('[')
+    ? normalized.replace(/^(\[[^\]]+\]):\d+$/, '$1')
+    : normalized.replace(/:\d+$/, '')
+  return trustedHosts.has(bare)
+}
+
 function isTrustedPanelRequest(request: IncomingMessage, expectedMethod?: 'GET' | 'POST'): boolean {
   if (expectedMethod !== undefined && request.method !== undefined && request.method !== expectedMethod) return false
   const h = request.headers ?? {}
@@ -705,13 +733,14 @@ function isTrustedPanelRequest(request: IncomingMessage, expectedMethod?: 'GET' 
   const origin = h.origin
   if (typeof origin === 'string') {
     try {
-      if (new URL(origin).host !== h.host) return false
+      if (new URL(origin).host.toLowerCase() !== String(h.host ?? '').toLowerCase()) return false
     } catch {
       return false
     }
   }
   const host = h.host
   if (host !== undefined
+    && !isTrustedHostHeader(host, configuredTrustedHosts())
     && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)
     && !/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(host)
     && !/^\[[0-9a-f:]+\](:\d+)?$/i.test(host)) return false
