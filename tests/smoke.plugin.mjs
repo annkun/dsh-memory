@@ -510,3 +510,37 @@ test('0.13.10 内容风格措辞：指令体/短标题/标签纪律在工具描�
   assert.ok(desc.includes('the title is a short directive'), '短标题规则必须在场')
   assert.ok(desc.includes('at most 3 tags'), '标签纪律必须在场')
 })
+
+test('A1 --trusted-host 反向代理域名同源放行，跨站与未授权域名仍 403', async () => {
+  const route = webRoutes.find(r => r.path === '/dsh-memory/api/v1/list' && r.kind === 'exact')
+  const origArgv = [...process.argv]
+  process.argv.push('--trusted-host', 'dsh.example.test', '--trusted-host=alt.example.test:8443')
+  try {
+    // 1. Same-origin GET on --trusted-host passes
+    let s1 = 0
+    await route.handler(
+      { method: 'GET', headers: { host: 'dsh.example.test', origin: 'https://dsh.example.test', 'sec-fetch-site': 'same-origin' } },
+      { writeHead: s => { s1 = s }, end: () => {} },
+    )
+    assert.equal(s1, 200, '--trusted-host 同源请求应放行')
+    // 2. --trusted-host=host:port form also passes
+    let s2 = 0
+    await route.handler(
+      { method: 'GET', headers: { host: 'alt.example.test:8443', origin: 'https://alt.example.test:8443', 'sec-fetch-site': 'same-origin' } },
+      { writeHead: s => { s2 = s }, end: () => {} },
+    )
+    assert.equal(s2, 200, '--trusted-host=host:port 同源请求应放行')
+    // 3. Cross-site or mismatched Origin on trusted host still refused
+    for (const headers of [
+      { host: 'dsh.example.test', origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' },
+      { host: 'dsh.example.test', 'sec-fetch-site': 'cross-site' },
+      { host: 'unlisted.example.test', origin: 'https://unlisted.example.test', 'sec-fetch-site': 'same-origin' },
+    ]) {
+      let sBad = 0
+      await route.handler({ method: 'GET', headers }, { writeHead: s => { sBad = s }, end: () => {} })
+      assert.equal(sBad, 403, `应拒绝: ${JSON.stringify(headers)}`)
+    }
+  } finally {
+    process.argv.splice(0, process.argv.length, ...origArgv)
+  }
+})
